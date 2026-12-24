@@ -1,0 +1,1138 @@
+{
+  "id": "telegramExpense1",
+  "name": "Telegram Expense Agent",
+  "nodes": [
+    {
+      "id": "node-1",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "webhookId": "telegram-expense-agent"
+    },
+    {
+      "id": "node-2",
+      "name": "Read message",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "chatId",
+              "value": "={{ String($json.message.chat.id) }}",
+              "type": "string"
+            },
+            {
+              "id": "a2",
+              "name": "text",
+              "value": "={{ $json.message.text ?? '' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "node-3",
+      "name": "Is it text?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.text }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "node-4",
+      "name": "Create table if missing",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        560,
+        -100
+      ],
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "expenses",
+        "columns": {
+          "column": [
+            {
+              "name": "chatId",
+              "type": "string"
+            },
+            {
+              "name": "currency",
+              "type": "string"
+            },
+            {
+              "name": "category",
+              "type": "string"
+            },
+            {
+              "name": "description",
+              "type": "string"
+            },
+            {
+              "name": "spentOn",
+              "type": "string"
+            },
+            {
+              "name": "amount",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 500
+    },
+    {
+      "id": "node-5",
+      "name": "Expense Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        780,
+        -100
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $('Read message').item.json.text }}",
+        "options": {
+          "maxIterations": 8,
+          "systemMessage": "=You are an expense tracker inside a Telegram chat. Today is {{ $now.toFormat('cccc yyyy-LL-dd') }}.\n\n- When the user mentions money they spent, call record_expense once for each expense. Never say an expense is saved unless the tool said so.\n- When the user asks what they spent in a week, call weekly_summary and send the text of its response field exactly as returned, line breaks included. Never add up amounts yourself.\n- If the amount is missing, ask for it. Do not guess.\n- If a tool returns an error, explain it simply and ask for what is missing.\n- Reply in the user's language, in one or two short sentences, as plain text without Markdown.\n- If the message is about anything else, say briefly what you can do."
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "node-6",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        560,
+        140
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gpt-4.1-mini"
+        },
+        "options": {
+          "temperature": 0
+        }
+      }
+    },
+    {
+      "id": "node-7",
+      "name": "Chat memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        700,
+        140
+      ],
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('Read message').item.json.chatId }}",
+        "contextWindowLength": 6
+      }
+    },
+    {
+      "id": "node-8",
+      "name": "record_expense",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        840,
+        140
+      ],
+      "parameters": {
+        "description": "Saves one expense. Call it once per expense.",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $workflow.id }}"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false,
+          "value": {
+            "chatId": "={{ $('Read message').item.json.chatId }}",
+            "action": "record",
+            "amount": "={{ $fromAI('amount', 'Amount spent, as a number', 'number') }}",
+            "currency": "={{ $fromAI('currency', '3-letter currency code. Use TND if the user did not name a currency', 'string') }}",
+            "category": "={{ $fromAI('category', 'One of: Food, Transport, Housing, Bills, Health, Shopping, Education, Leisure, Other', 'string') }}",
+            "description": "={{ $fromAI('description', 'What it was for, in a few words', 'string') }}",
+            "date": "={{ $fromAI('date', 'Day of the expense as YYYY-MM-DD. Use today if the user did not say', 'string') }}"
+          },
+          "schema": [
+            {
+              "id": "action",
+              "displayName": "action",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "chatId",
+              "displayName": "chatId",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "amount",
+              "displayName": "amount",
+              "type": "number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "currency",
+              "displayName": "currency",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "description",
+              "displayName": "description",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "date",
+              "displayName": "date",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "weeksAgo",
+              "displayName": "weeksAgo",
+              "type": "number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "node-9",
+      "name": "weekly_summary",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        980,
+        140
+      ],
+      "parameters": {
+        "description": "Returns the total spent per category for one week, Monday to Sunday.",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $workflow.id }}"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false,
+          "value": {
+            "chatId": "={{ $('Read message').item.json.chatId }}",
+            "action": "summary",
+            "weeksAgo": "={{ $fromAI('weeksAgo', '0 for this week, 1 for last week, and so on', 'number') }}"
+          },
+          "schema": [
+            {
+              "id": "action",
+              "displayName": "action",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "chatId",
+              "displayName": "chatId",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "amount",
+              "displayName": "amount",
+              "type": "number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "currency",
+              "displayName": "currency",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "description",
+              "displayName": "description",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "date",
+              "displayName": "date",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "weeksAgo",
+              "displayName": "weeksAgo",
+              "type": "number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "node-10",
+      "name": "Send reply",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1140,
+        -160
+      ],
+      "parameters": {
+        "chatId": "={{ $('Read message').item.json.chatId }}",
+        "text": "={{ $json.output.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;') }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      }
+    },
+    {
+      "id": "node-11",
+      "name": "Send error message",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1140,
+        0
+      ],
+      "parameters": {
+        "chatId": "={{ $('Read message').item.json.chatId }}",
+        "text": "Something went wrong, so please check your summary before sending that expense again.",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      }
+    },
+    {
+      "id": "node-12",
+      "name": "Ask for text",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        680,
+        320
+      ],
+      "parameters": {
+        "chatId": "={{ $('Read message').item.json.chatId }}",
+        "text": "I can only read text messages for now. Try: \"coffee 4.5\".",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      }
+    },
+    {
+      "id": "node-13",
+      "name": "Tool called by agent",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        620
+      ],
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "action",
+              "type": "string"
+            },
+            {
+              "name": "chatId",
+              "type": "string"
+            },
+            {
+              "name": "amount",
+              "type": "number"
+            },
+            {
+              "name": "currency",
+              "type": "string"
+            },
+            {
+              "name": "category",
+              "type": "string"
+            },
+            {
+              "name": "description",
+              "type": "string"
+            },
+            {
+              "name": "date",
+              "type": "string"
+            },
+            {
+              "name": "weeksAgo",
+              "type": "number"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "node-14",
+      "name": "Record or summary?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        340,
+        620
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "record",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "node-15",
+      "name": "Check expense",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        520
+      ],
+      "parameters": {
+        "jsCode": "// Pure functions, no n8n dependency. build.mjs copies this code into the\n// workflow's Code nodes, so the tests cover the same logic n8n runs.\n\nconst CATEGORIES = ['Food', 'Transport', 'Housing', 'Bills', 'Health', 'Shopping', 'Education', 'Leisure', 'Other'];\nconst DEFAULT_CURRENCY = 'TND';\n\n/** True for a real calendar date written as YYYY-MM-DD. */\nfunction isDate(value) {\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;\n  const d = new Date(value + 'T00:00:00Z');\n  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;\n}\n\nfunction addDays(date, days) {\n  const d = new Date(date + 'T00:00:00Z');\n  d.setUTCDate(d.getUTCDate() + days);\n  return d.toISOString().slice(0, 10);\n}\n\n/** Monday to Sunday week that contains `today`, moved back by `weeksAgo`. */\nfunction weekRange(today, weeksAgo = 0) {\n  const weekday = (new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7; // Monday = 0\n  const start = addDays(today, -weekday - 7 * weeksAgo);\n  return { start, end: addDays(start, 6) };\n}\n\n/** Checks what the model extracted. Returns { ok, row } or { ok, error }. */\nfunction validateExpense(input, today) {\n  const amount = Number(input.amount);\n  if (input.amount === null || input.amount === '' || !Number.isFinite(amount) || amount <= 0) {\n    return { ok: false, error: 'The amount must be a number above zero. Ask the user how much they spent.' };\n  }\n  if (amount > 1000000) return { ok: false, error: 'The amount looks too large. Ask the user to confirm it.' };\n\n  const currency = String(input.currency || DEFAULT_CURRENCY).trim().toUpperCase();\n  if (!/^[A-Z]{3}$/.test(currency)) {\n    return { ok: false, error: 'The currency must be a 3-letter code such as TND, EUR or USD.' };\n  }\n\n  const spentOn = String(input.date || today).trim();\n  if (!isDate(spentOn)) return { ok: false, error: 'The date must be a real date written as YYYY-MM-DD.' };\n  if (spentOn > today) return { ok: false, error: 'The date is in the future. Ask the user which day they mean.' };\n\n  const wanted = String(input.category || '').trim().toLowerCase();\n  const category = CATEGORIES.find((c) => c.toLowerCase() === wanted) || 'Other';\n\n  return {\n    ok: true,\n    row: {\n      chatId: String(input.chatId),\n      amount: Math.round(amount * 1000) / 1000, // the Tunisian dinar has 3 decimals\n      currency,\n      category,\n      description: String(input.description || category).trim().slice(0, 200),\n      spentOn,\n    },\n  };\n}\n\nfunction formatAmount(thousandths, currency) {\n  return (thousandths / 1000).toFixed(currency === 'TND' ? 3 : 2) + ' ' + currency;\n}\n\n/** Text summary of one chat's week. Currencies are never added together. */\nfunction weeklySummary(rows, today, weeksAgo = 0) {\n  const { start, end } = weekRange(today, weeksAgo);\n  const inWeek = rows.filter((r) => r.spentOn >= start && r.spentOn <= end);\n  const title = 'Spending from ' + start + ' to ' + end;\n  if (inWeek.length === 0) return title + ': nothing recorded.';\n\n  const totals = {}; // currency -> category -> thousandths (integers avoid 0.1 + 0.2 errors)\n  for (const r of inWeek) {\n    totals[r.currency] = totals[r.currency] || {};\n    totals[r.currency][r.category] = (totals[r.currency][r.category] || 0) + Math.round(r.amount * 1000);\n  }\n\n  const lines = [title];\n  for (const currency of Object.keys(totals).sort()) {\n    const categories = Object.entries(totals[currency]).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));\n    lines.push('');\n    for (const [category, value] of categories) lines.push('- ' + category + ': ' + formatAmount(value, currency));\n    lines.push('Total: ' + formatAmount(categories.reduce((sum, c) => sum + c[1], 0), currency));\n  }\n  return lines.join('\\n');\n}\n\n/** One report per chat that recorded something in the week. */\nfunction weeklyReports(rows, today, weeksAgo = 1) {\n  const { start, end } = weekRange(today, weeksAgo);\n  const active = rows.filter((r) => r.chatId && r.spentOn >= start && r.spentOn <= end);\n  return [...new Set(active.map((r) => r.chatId))].map((chatId) => ({\n    chatId,\n    text: weeklySummary(active.filter((r) => r.chatId === chatId), today, weeksAgo),\n  }));\n}\n\nconst today = $now.toFormat('yyyy-LL-dd');\nconst result = validateExpense($('Tool called by agent').first().json, today);\nreturn [{ json: result }];"
+      }
+    },
+    {
+      "id": "node-16",
+      "name": "Is it valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        900,
+        520
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "node-17",
+      "name": "Save expense",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1120,
+        440
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "expenses"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false,
+          "value": {
+            "chatId": "={{ $json.row.chatId }}",
+            "amount": "={{ $json.row.amount }}",
+            "currency": "={{ $json.row.currency }}",
+            "category": "={{ $json.row.category }}",
+            "description": "={{ $json.row.description }}",
+            "spentOn": "={{ $json.row.spentOn }}"
+          },
+          "schema": [
+            {
+              "id": "chatId",
+              "displayName": "chatId",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "amount",
+              "displayName": "amount",
+              "type": "number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "currency",
+              "displayName": "currency",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "description",
+              "displayName": "description",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "spentOn",
+              "displayName": "spentOn",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "node-18",
+      "name": "Confirm saved",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1340,
+        440
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "r1",
+              "name": "response",
+              "type": "string",
+              "value": "=Saved: {{ $json.description }}, {{ $json.amount }} {{ $json.currency }}, category {{ $json.category }}, on {{ $json.spentOn }}."
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "node-19",
+      "name": "Return problem",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1120,
+        620
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "r2",
+              "name": "response",
+              "type": "string",
+              "value": "=Not saved. {{ $json.error }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "node-20",
+      "name": "Get this chat's expenses",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        780
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "expenses"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "chatId",
+              "condition": "eq",
+              "keyValue": "={{ $('Tool called by agent').first().json.chatId }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "node-21",
+      "name": "Total by category",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        780
+      ],
+      "parameters": {
+        "jsCode": "// Pure functions, no n8n dependency. build.mjs copies this code into the\n// workflow's Code nodes, so the tests cover the same logic n8n runs.\n\nconst CATEGORIES = ['Food', 'Transport', 'Housing', 'Bills', 'Health', 'Shopping', 'Education', 'Leisure', 'Other'];\nconst DEFAULT_CURRENCY = 'TND';\n\n/** True for a real calendar date written as YYYY-MM-DD. */\nfunction isDate(value) {\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;\n  const d = new Date(value + 'T00:00:00Z');\n  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;\n}\n\nfunction addDays(date, days) {\n  const d = new Date(date + 'T00:00:00Z');\n  d.setUTCDate(d.getUTCDate() + days);\n  return d.toISOString().slice(0, 10);\n}\n\n/** Monday to Sunday week that contains `today`, moved back by `weeksAgo`. */\nfunction weekRange(today, weeksAgo = 0) {\n  const weekday = (new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7; // Monday = 0\n  const start = addDays(today, -weekday - 7 * weeksAgo);\n  return { start, end: addDays(start, 6) };\n}\n\n/** Checks what the model extracted. Returns { ok, row } or { ok, error }. */\nfunction validateExpense(input, today) {\n  const amount = Number(input.amount);\n  if (input.amount === null || input.amount === '' || !Number.isFinite(amount) || amount <= 0) {\n    return { ok: false, error: 'The amount must be a number above zero. Ask the user how much they spent.' };\n  }\n  if (amount > 1000000) return { ok: false, error: 'The amount looks too large. Ask the user to confirm it.' };\n\n  const currency = String(input.currency || DEFAULT_CURRENCY).trim().toUpperCase();\n  if (!/^[A-Z]{3}$/.test(currency)) {\n    return { ok: false, error: 'The currency must be a 3-letter code such as TND, EUR or USD.' };\n  }\n\n  const spentOn = String(input.date || today).trim();\n  if (!isDate(spentOn)) return { ok: false, error: 'The date must be a real date written as YYYY-MM-DD.' };\n  if (spentOn > today) return { ok: false, error: 'The date is in the future. Ask the user which day they mean.' };\n\n  const wanted = String(input.category || '').trim().toLowerCase();\n  const category = CATEGORIES.find((c) => c.toLowerCase() === wanted) || 'Other';\n\n  return {\n    ok: true,\n    row: {\n      chatId: String(input.chatId),\n      amount: Math.round(amount * 1000) / 1000, // the Tunisian dinar has 3 decimals\n      currency,\n      category,\n      description: String(input.description || category).trim().slice(0, 200),\n      spentOn,\n    },\n  };\n}\n\nfunction formatAmount(thousandths, currency) {\n  return (thousandths / 1000).toFixed(currency === 'TND' ? 3 : 2) + ' ' + currency;\n}\n\n/** Text summary of one chat's week. Currencies are never added together. */\nfunction weeklySummary(rows, today, weeksAgo = 0) {\n  const { start, end } = weekRange(today, weeksAgo);\n  const inWeek = rows.filter((r) => r.spentOn >= start && r.spentOn <= end);\n  const title = 'Spending from ' + start + ' to ' + end;\n  if (inWeek.length === 0) return title + ': nothing recorded.';\n\n  const totals = {}; // currency -> category -> thousandths (integers avoid 0.1 + 0.2 errors)\n  for (const r of inWeek) {\n    totals[r.currency] = totals[r.currency] || {};\n    totals[r.currency][r.category] = (totals[r.currency][r.category] || 0) + Math.round(r.amount * 1000);\n  }\n\n  const lines = [title];\n  for (const currency of Object.keys(totals).sort()) {\n    const categories = Object.entries(totals[currency]).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));\n    lines.push('');\n    for (const [category, value] of categories) lines.push('- ' + category + ': ' + formatAmount(value, currency));\n    lines.push('Total: ' + formatAmount(categories.reduce((sum, c) => sum + c[1], 0), currency));\n  }\n  return lines.join('\\n');\n}\n\n/** One report per chat that recorded something in the week. */\nfunction weeklyReports(rows, today, weeksAgo = 1) {\n  const { start, end } = weekRange(today, weeksAgo);\n  const active = rows.filter((r) => r.chatId && r.spentOn >= start && r.spentOn <= end);\n  return [...new Set(active.map((r) => r.chatId))].map((chatId) => ({\n    chatId,\n    text: weeklySummary(active.filter((r) => r.chatId === chatId), today, weeksAgo),\n  }));\n}\n\nconst today = $now.toFormat('yyyy-LL-dd');\nconst weeksAgo = Math.max(0, Math.trunc(Number($('Tool called by agent').first().json.weeksAgo) || 0));\nconst rows = $input.all().map((item) => item.json).filter((row) => row.chatId);\nreturn [{ json: { response: weeklySummary(rows, today, weeksAgo) } }];"
+      }
+    },
+    {
+      "id": "node-22",
+      "name": "Every Monday at 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        1040
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "weeksInterval": 1,
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 8,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "node-23",
+      "name": "Create table if missing (report)",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        220,
+        1040
+      ],
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "expenses",
+        "columns": {
+          "column": [
+            {
+              "name": "chatId",
+              "type": "string"
+            },
+            {
+              "name": "currency",
+              "type": "string"
+            },
+            {
+              "name": "category",
+              "type": "string"
+            },
+            {
+              "name": "description",
+              "type": "string"
+            },
+            {
+              "name": "spentOn",
+              "type": "string"
+            },
+            {
+              "name": "amount",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 500
+    },
+    {
+      "id": "node-24",
+      "name": "Get all expenses",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        440,
+        1040
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "expenses"
+        },
+        "filters": {
+          "conditions": []
+        },
+        "returnAll": true
+      }
+    },
+    {
+      "id": "node-25",
+      "name": "Build reports for last week",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        1040
+      ],
+      "parameters": {
+        "jsCode": "// Pure functions, no n8n dependency. build.mjs copies this code into the\n// workflow's Code nodes, so the tests cover the same logic n8n runs.\n\nconst CATEGORIES = ['Food', 'Transport', 'Housing', 'Bills', 'Health', 'Shopping', 'Education', 'Leisure', 'Other'];\nconst DEFAULT_CURRENCY = 'TND';\n\n/** True for a real calendar date written as YYYY-MM-DD. */\nfunction isDate(value) {\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;\n  const d = new Date(value + 'T00:00:00Z');\n  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;\n}\n\nfunction addDays(date, days) {\n  const d = new Date(date + 'T00:00:00Z');\n  d.setUTCDate(d.getUTCDate() + days);\n  return d.toISOString().slice(0, 10);\n}\n\n/** Monday to Sunday week that contains `today`, moved back by `weeksAgo`. */\nfunction weekRange(today, weeksAgo = 0) {\n  const weekday = (new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7; // Monday = 0\n  const start = addDays(today, -weekday - 7 * weeksAgo);\n  return { start, end: addDays(start, 6) };\n}\n\n/** Checks what the model extracted. Returns { ok, row } or { ok, error }. */\nfunction validateExpense(input, today) {\n  const amount = Number(input.amount);\n  if (input.amount === null || input.amount === '' || !Number.isFinite(amount) || amount <= 0) {\n    return { ok: false, error: 'The amount must be a number above zero. Ask the user how much they spent.' };\n  }\n  if (amount > 1000000) return { ok: false, error: 'The amount looks too large. Ask the user to confirm it.' };\n\n  const currency = String(input.currency || DEFAULT_CURRENCY).trim().toUpperCase();\n  if (!/^[A-Z]{3}$/.test(currency)) {\n    return { ok: false, error: 'The currency must be a 3-letter code such as TND, EUR or USD.' };\n  }\n\n  const spentOn = String(input.date || today).trim();\n  if (!isDate(spentOn)) return { ok: false, error: 'The date must be a real date written as YYYY-MM-DD.' };\n  if (spentOn > today) return { ok: false, error: 'The date is in the future. Ask the user which day they mean.' };\n\n  const wanted = String(input.category || '').trim().toLowerCase();\n  const category = CATEGORIES.find((c) => c.toLowerCase() === wanted) || 'Other';\n\n  return {\n    ok: true,\n    row: {\n      chatId: String(input.chatId),\n      amount: Math.round(amount * 1000) / 1000, // the Tunisian dinar has 3 decimals\n      currency,\n      category,\n      description: String(input.description || category).trim().slice(0, 200),\n      spentOn,\n    },\n  };\n}\n\nfunction formatAmount(thousandths, currency) {\n  return (thousandths / 1000).toFixed(currency === 'TND' ? 3 : 2) + ' ' + currency;\n}\n\n/** Text summary of one chat's week. Currencies are never added together. */\nfunction weeklySummary(rows, today, weeksAgo = 0) {\n  const { start, end } = weekRange(today, weeksAgo);\n  const inWeek = rows.filter((r) => r.spentOn >= start && r.spentOn <= end);\n  const title = 'Spending from ' + start + ' to ' + end;\n  if (inWeek.length === 0) return title + ': nothing recorded.';\n\n  const totals = {}; // currency -> category -> thousandths (integers avoid 0.1 + 0.2 errors)\n  for (const r of inWeek) {\n    totals[r.currency] = totals[r.currency] || {};\n    totals[r.currency][r.category] = (totals[r.currency][r.category] || 0) + Math.round(r.amount * 1000);\n  }\n\n  const lines = [title];\n  for (const currency of Object.keys(totals).sort()) {\n    const categories = Object.entries(totals[currency]).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));\n    lines.push('');\n    for (const [category, value] of categories) lines.push('- ' + category + ': ' + formatAmount(value, currency));\n    lines.push('Total: ' + formatAmount(categories.reduce((sum, c) => sum + c[1], 0), currency));\n  }\n  return lines.join('\\n');\n}\n\n/** One report per chat that recorded something in the week. */\nfunction weeklyReports(rows, today, weeksAgo = 1) {\n  const { start, end } = weekRange(today, weeksAgo);\n  const active = rows.filter((r) => r.chatId && r.spentOn >= start && r.spentOn <= end);\n  return [...new Set(active.map((r) => r.chatId))].map((chatId) => ({\n    chatId,\n    text: weeklySummary(active.filter((r) => r.chatId === chatId), today, weeksAgo),\n  }));\n}\n\nconst today = $now.toFormat('yyyy-LL-dd');\nreturn weeklyReports($input.all().map((item) => item.json), today, 1).map((json) => ({ json }));"
+      }
+    },
+    {
+      "id": "node-26",
+      "name": "Send weekly report",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        900,
+        1040
+      ],
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;') }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Read message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read message": {
+      "main": [
+        [
+          {
+            "node": "Is it text?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is it text?": {
+      "main": [
+        [
+          {
+            "node": "Create table if missing",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ask for text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create table if missing": {
+      "main": [
+        [
+          {
+            "node": "Expense Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expense Agent": {
+      "main": [
+        [
+          {
+            "node": "Send reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send error message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Expense Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chat memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "Expense Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "record_expense": {
+      "ai_tool": [
+        [
+          {
+            "node": "Expense Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "weekly_summary": {
+      "ai_tool": [
+        [
+          {
+            "node": "Expense Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool called by agent": {
+      "main": [
+        [
+          {
+            "node": "Record or summary?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record or summary?": {
+      "main": [
+        [
+          {
+            "node": "Check expense",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get this chat's expenses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check expense": {
+      "main": [
+        [
+          {
+            "node": "Is it valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is it valid?": {
+      "main": [
+        [
+          {
+            "node": "Save expense",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save expense": {
+      "main": [
+        [
+          {
+            "node": "Confirm saved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get this chat's expenses": {
+      "main": [
+        [
+          {
+            "node": "Total by category",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every Monday at 08:00": {
+      "main": [
+        [
+          {
+            "node": "Create table if missing (report)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create table if missing (report)": {
+      "main": [
+        [
+          {
+            "node": "Get all expenses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get all expenses": {
+      "main": [
+        [
+          {
+            "node": "Build reports for last week",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build reports for last week": {
+      "main": [
+        [
+          {
+            "node": "Send weekly report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Tunis",
+    "callerPolicy": "workflowsFromSameOwner"
+  }
+}
