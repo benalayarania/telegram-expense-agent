@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Telegram Expense Agent · live demo · Rania Ben Alaya</title>
+<meta name="description" content="Try the expense bot in your browser: type what you spent, and get weekly totals by category.">
+<meta property="og:title" content="Telegram Expense Agent · live demo">
+<meta property="og:description" content="Type what you spent in plain words and get weekly totals by category.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f7a6d'/%3E%3Cpath d='M7 9h18v12H15l-6 5v-5H7z' fill='white'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="demo/style.css">
+<script>window.module = {};</script>
+<script src="src/expenses.js"></script>
+<script>window.Expenses = module.exports; delete window.module;</script>
+<script src="demo/parse.js"></script>
+<script src="demo/app.js" defer></script>
+</head>
+<body>
+<div class="site">
+  <header>
+    <div><h1>Telegram Expense Agent</h1><p class="muted">Tell the bot what you spent, in plain words. It keeps the totals.</p></div>
+    <nav aria-label="Links"><a href="https://benalayarania.github.io/Portfolio-Minimal/">Portfolio</a><a href="https://github.com/benalayarania/telegram-expense-agent">Code on GitHub</a></nav>
+  </header>
+  <p class="note"><strong>Browser demo.</strong> The real bot runs in Telegram with n8n and an AI model (OpenAI). Here, simple rules replace the AI model, so only short messages are understood. Checks and totals use the bot's real code. Your entries stay in this browser.</p>
+  <main>
+    <section class="chat" aria-label="Chat with the bot">
+      <div class="head"><span class="ava" aria-hidden="true">€</span><div><strong>Expense bot</strong><p>demo</p></div></div>
+      <div class="log" id="log" role="log" aria-live="polite" tabindex="0"></div>
+      <div class="try" id="try"></div>
+      <form id="form"><label class="sr" for="msg">Message</label><input id="msg" autocomplete="off" maxlength="300" placeholder="coffee 4.5 and taxi 12"><button>Send</button></form>
+    </section>
+    <div class="side">
+      <section class="card"><h2>This week</h2><div id="week"></div></section>
+      <section class="card"><h2>What the bot did</h2><p class="muted">The tool calls behind the last message.</p><div id="calls"><p class="muted">Send a message to see them.</p></div></section>
+      <section class="card"><div class="row"><h2>Saved expenses</h2><button type="button" id="clear" class="plain">Clear all</button></div><div class="scroll" id="rows"></div></section>
+    </div>
+  </main>
+  <footer class="muted">Built by Rania Ben Alaya</footer>
+</div>
+</body>
+</html>

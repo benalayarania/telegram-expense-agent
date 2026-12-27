@@ -5,7 +5,7 @@
   "description": "Telegram agent that records expenses from chat messages and totals them weekly by category (n8n, LLM tool calling)",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test test/expenses.test.js",
+    "test": "node --test test/expenses.test.js test/demo.test.js",
     "test:e2e": "node test/e2e.mjs"
   }
 }
