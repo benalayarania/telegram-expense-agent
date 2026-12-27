@@ -2,6 +2,8 @@
 
 A Telegram bot that records what you spend from ordinary chat messages and totals it each week by category. Built with [n8n](https://n8n.io) and an LLM that calls tools.
 
+**[Try the browser demo](https://benalayarania.github.io/telegram-expense-agent/)**. It has no AI model: simple rules in `demo/parse.js` read short messages instead. Checks and totals run the same `src/expenses.js` as the bot.
+
 ```
 You:  coffee 4.5 and taxi 12
 Bot:  Saved: coffee, 4.5 TND (Food) and taxi, 12 TND (Transport).
@@ -50,7 +52,7 @@ The time zone is `Africa/Tunis`. You can change it in the workflow settings.
 ## Tests
 
 ```
-npm test           # date, validation and totals logic
+npm test           # date, validation and totals logic, and the demo's message reader
 npm run test:e2e   # the whole workflow in a temporary n8n (needs n8n installed)
 ```
 
